@@ -1,0 +1,29 @@
+{
+  "schema": "sorteio-pro-precommit",
+  "schemaVersion": 1,
+  "protocol": "SorteioPro-Precommit-v1",
+  "id": "SP-20261204111812-8888CA49",
+  "title": "Teste",
+  "prize": "Teste",
+  "participantCount": 6,
+  "participants": [
+    "@ana",
+    "@bruno",
+    "@carla",
+    "@diego",
+    "@edu",
+    "@gabe"
+  ],
+  "participantCanonicalization": "JSON.stringify(participants) UTF-8; ordem preservada",
+  "participantHashAlgorithm": "SHA-256",
+  "participantHash": "b599c0df654d77ae9f11109b5023200c8737e9f116863300cf19f620b7ec30a7",
+  "seedCommitmentAlgorithm": "SHA-256 da string hexadecimal da semente",
+  "seedCommitment": "7ed7f7b9ad5ee573313ed9e5a4da061dce9ba2dff35eba2021085f212f7eb435",
+  "draw": {
+    "winners": 1,
+    "alternates": 2
+  },
+  "preparedAt": "2026-12-04T11:18:12.508Z",
+  "appVersion": "3.2.2",
+  "notice": "Este registro não contém a semente. Publique-o na pasta registros/ do repositório público antes de confirmar o sorteio. O aplicativo confere o conteúdo publicado e consulta o commit do GitHub; a data do commit não é um carimbo de tempo criptográfico independente."
+}
