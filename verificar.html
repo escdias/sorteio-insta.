@@ -11,11 +11,11 @@
 </style>
 </head>
 <body><main>
-<header class="brand"><div class="logo">🔎</div><div><h1>Sorteio Pro 3.1.0 — Verificação pública</h1><div class="sub">Conferência independente do registro de auditoria</div></div></header>
-<section class="card"><h2>1. Identificação do sorteio</h2><p>Informe o ID do sorteio. Se o compromisso tiver sido publicado em <span class="mono">registros/</span> no repositório público, tentaremos localizá-lo automaticamente.</p><label for="drawId">ID do sorteio</label><input id="drawId" type="text" placeholder="SP-AAAAMMDDHHMMSS-XXXXXXXX" autocomplete="off"><button id="findPrecommit" type="button">Buscar compromisso público</button><div id="publicStatus" class="status" aria-live="polite">Aguardando identificação.</div><button id="copyPublicLink" type="button">Copiar link desta verificação</button></section>
+<header class="brand"><div class="logo">🔎</div><div><h1>Sorteio Pro 3.2.2 — Verificação pública</h1><div class="sub">Conferência independente do registro de auditoria</div></div></header>
+<section class="card"><h2>1. Identificação do sorteio</h2><p>Informe o ID do sorteio. Se o compromisso tiver sido publicado em <span class="mono">registros/</span> no repositório público, tentaremos localizá-lo automaticamente.</p><label for="drawId">ID do sorteio</label><input id="drawId" type="text" placeholder="SP-AAAAMMDDHHMMSS-XXXXXXXX" autocomplete="off"><button id="findPrecommit" type="button">Buscar compromisso público</button><div id="publicStatus" class="status" aria-live="polite">Aguardando identificação.</div><p class="small"><a id="rawSourceLink" href="#" target="_blank" rel="noopener" hidden>Abrir JSON direto no GitHub</a> · <a id="apiSourceLink" href="#" target="_blank" rel="noopener" hidden>Consultar registro pela API</a></p><button id="copyPublicLink" type="button">Copiar link desta verificação</button></section>
 <section class="card"><h2>2. Arquivo de auditoria</h2><p>Selecione o JSON final exportado pelo aplicativo após o sorteio. A análise criptográfica é executada neste navegador; o arquivo não é enviado a um servidor.</p><label for="auditFile">Auditoria JSON</label><input id="auditFile" type="file" accept=".json,application/json"><button id="verify" type="button" disabled>Verificar auditoria</button><div id="auditStatus" class="status" aria-live="polite">Nenhum arquivo selecionado.</div></section>
 <section class="card"><h2>3. Resultado da conferência</h2><div id="details"><p>Aguardando verificação.</p></div></section>
-<p class="footer">Sorteio Pro 3.1.0 · A verificação confirma integridade criptográfica e reprodução do algoritmo. A data pública exibida é a data de commit informada pela API do GitHub, não um carimbo de tempo criptográfico independente.</p>
+<p class="footer">Sorteio Pro 3.2.2 · A verificação confirma integridade criptográfica e reprodução do algoritmo. A data pública exibida é a data de commit informada pela API do GitHub, não um carimbo de tempo criptográfico independente.</p>
 </main>
 <script>
 const $=id=>document.getElementById(id);let auditFile=null,publicRecord=null,publicCommit=null;
@@ -26,83 +26,133 @@ async function sha256Hex(text){const data=new TextEncoder().encode(text);const d
 async function deterministicInt(seedHex,max,counter){const range=0x100000000,limit=range-(range%max);while(true){const n=counter.value++;const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(seedHex.toLowerCase()+":"+n));const value=new DataView(digest).getUint32(0,false);if(value<limit)return value%max}}
 async function deterministicShuffle(list,seedHex){const a=[...list],counter={value:0};for(let i=a.length-1;i>0;i--){const j=await deterministicInt(seedHex,i+1,counter);[a[i],a[j]]=[a[j],a[i]]}return {shuffled:a,drawCounter:counter.value}}
 function addLine(parent,label,value,cls=""){const row=document.createElement("div");row.className="row";const b=document.createElement("strong");b.textContent=label+": ";const span=document.createElement("span");span.textContent=value; if(cls)span.className=cls;row.append(b,span);parent.append(row)}
+function publicSourceUrls(id){
+  const path="registros/compromisso-"+id+".json";
+  const pagesBase=new URL("./",location.href);
+  const pagesUrl=new URL(path,pagesBase).href;
+  const rawUrl="https://raw.githubusercontent.com/"+REPO_OWNER+"/"+REPO_NAME+"/main/"+path;
+  const api=new URL("https://api.github.com/repos/"+REPO_OWNER+"/"+REPO_NAME+"/contents/"+path);
+  api.searchParams.set("ref","main");
+  return {path,pagesUrl,rawUrl,apiUrl:api.href};
+}
+function decodeBase64Utf8(value){
+  const binary=atob(String(value).replace(/\s/g,""));
+  const bytes=Uint8Array.from(binary,ch=>ch.charCodeAt(0));
+  return new TextDecoder("utf-8").decode(bytes);
+}
+async function fetchWithTimeout(url,options={},timeoutMs=12000){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),timeoutMs);
+  try{return await fetch(url,{...options,signal:controller.signal,cache:"no-store",credentials:"omit"});}
+  finally{clearTimeout(timer);}
+}
 async function fetchPublicRecord(id){
-  const path="registros/compromisso-"+encodeURIComponent(id)+".json";
-  const pagesUrl=new URL(path,location.origin+"/sorteio-insta/").href;
-  const rawUrl="https://raw.githubusercontent.com/escdias/sorteio-insta/main/"+path;
-  const apiUrl="https://api.github.com/repos/escdias/sorteio-insta/contents/"+path+"?ref=main";
+  const urls=publicSourceUrls(id);
   const failures=[];
 
-  async function tryJson(url,label){
-    try{
-      const res=await fetch(url,{
-        method:"GET",
-        mode:"cors",
-        credentials:"omit",
-        cache:"no-store",
-        headers:{Accept:"application/json"}
-      });
-      if(!res.ok){
-        failures.push(label+": HTTP "+res.status);
-        return null;
-      }
-      const text=await res.text();
-      try{
-        return {record:JSON.parse(text),url};
-      }catch(e){
-        failures.push(label+": resposta não é um JSON válido");
-        return null;
-      }
-    }catch(e){
-      failures.push(label+": falha de rede/CORS ("+(e.message||"erro de conexão")+")");
-      return null;
-    }
-  }
-
-  // 1) Primeiro tenta o endereço público do GitHub Pages.
-  let found=await tryJson(pagesUrl,"GitHub Pages");
-  if(found)return found;
-
-  // 2) Se o Pages não responder, tenta o arquivo bruto no GitHub.
-  found=await tryJson(rawUrl,"GitHub Raw");
-  if(found)return found;
-
-  // 3) Último recurso: API de conteúdo do repositório.
+  // 1) GitHub Contents API: structured response, including Base64 content.
   try{
-    const apiRes=await fetch(apiUrl,{
-      method:"GET",
-      mode:"cors",
-      credentials:"omit",
-      cache:"no-store",
-      headers:{Accept:"application/vnd.github+json"}
+    const res=await fetchWithTimeout(urls.apiUrl,{
+      method:"GET",mode:"cors",headers:{Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
     });
-    if(!apiRes.ok){
-      failures.push("API do GitHub: HTTP "+apiRes.status);
+    if(!res.ok){
+      failures.push("API do GitHub: HTTP "+res.status);
     }else{
-      const payload=await apiRes.json();
-      if(payload.encoding!=="base64"||!payload.content){
-        failures.push("API do GitHub: conteúdo Base64 ausente ou inesperado");
-      }else{
-        const binary=atob(payload.content.replace(/\s/g,""));
-        const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
-        const record=JSON.parse(new TextDecoder("utf-8").decode(bytes));
-        return {record,url:apiUrl};
+      const payload=await res.json();
+      if(payload.encoding==="base64"&&payload.content){
+        const record=JSON.parse(decodeBase64Utf8(payload.content));
+        return {record,url:urls.apiUrl,source:"GitHub Contents API",path:urls.path,blobSha:payload.sha||null};
       }
+      failures.push("API do GitHub: resposta sem conteúdo Base64 esperado");
     }
   }catch(e){
-    failures.push("API do GitHub: "+(e.message||"falha de rede/CORS"));
+    failures.push("API do GitHub: "+(e.name==="AbortError"?"tempo limite excedido":(e.message||"falha de rede/CORS")));
   }
 
-  throw new Error("Não foi possível localizar o compromisso. Detalhes: "+failures.join(" | "));
+  // 2) GitHub Raw: public file endpoint.
+  try{
+    const res=await fetchWithTimeout(urls.rawUrl,{
+      method:"GET",mode:"cors",headers:{Accept:"application/json,text/plain;q=0.9,*/*;q=0.8"}
+    });
+    if(!res.ok){
+      failures.push("GitHub Raw: HTTP "+res.status);
+    }else{
+      const record=JSON.parse(await res.text());
+      return {record,url:urls.rawUrl,source:"GitHub Raw",path:urls.path,blobSha:null};
+    }
+  }catch(e){
+    failures.push("GitHub Raw: "+(e.name==="AbortError"?"tempo limite excedido":(e.message||"falha de rede/CORS")));
+  }
+
+  // 3) GitHub Pages as a final fallback, not the primary source.
+  try{
+    const res=await fetchWithTimeout(urls.pagesUrl,{
+      method:"GET",mode:"cors",headers:{Accept:"application/json"}
+    });
+    if(!res.ok){
+      failures.push("GitHub Pages: HTTP "+res.status);
+    }else{
+      const record=JSON.parse(await res.text());
+      return {record,url:urls.pagesUrl,source:"GitHub Pages",path:urls.path,blobSha:null};
+    }
+  }catch(e){
+    failures.push("GitHub Pages: "+(e.name==="AbortError"?"tempo limite excedido":(e.message||"falha de rede/CORS")));
+  }
+
+  throw new Error("Não foi possível consultar o compromisso. Diagnóstico: "+failures.join(" | "));
 }
-async function fetchGitHubCommit(id){const path="registros/compromisso-"+id+".json",api=`https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/commits?path=${encodeURIComponent(path)}&per_page=1`;const res=await fetch(api,{headers:{Accept:"application/vnd.github+json"},cache:"no-store"});if(!res.ok)throw new Error("API do GitHub indisponível (HTTP "+res.status+").");const list=await res.json();if(!Array.isArray(list)||!list.length)throw new Error("Nenhum commit público encontrado para este compromisso.");return list[0]}
-async function findPublic(){const id=$("drawId").value.trim();publicRecord=null;publicCommit=null;if(!validId(id)){setStatus($("publicStatus"),"bad","ID inválido. Confira o formato do identificador.");return}setStatus($("publicStatus"),"warn","Consultando o registro público...");try{const found=await fetchPublicRecord(id);const r=found.record;if(r.schema!=="sorteio-pro-precommit"||r.schemaVersion!==1||r.protocol!=="SorteioPro-Precommit-v1"||r.id!==id||!Array.isArray(r.participants)||r.participantCount!==r.participants.length||! /^[0-9a-f]{64}$/.test(r.participantHash||"")||! /^[0-9a-f]{64}$/.test(r.seedCommitment||"")||!Number.isFinite(Date.parse(r.preparedAt||""))||!r.draw||!Number.isInteger(r.draw.winners)||!Number.isInteger(r.draw.alternates))throw new Error("O arquivo encontrado não é um compromisso Sorteio Pro válido ou está incompleto.");publicRecord=r;let msg="Compromisso público localizado: "+found.url;try{publicCommit=await fetchGitHubCommit(id);const date=publicCommit.commit?.committer?.date||publicCommit.commit?.author?.date||"Data não informada";msg+="\nCommit GitHub: "+date+"\nSHA do commit: "+(publicCommit.sha||"não disponível")+"\nO horário é informado pelo GitHub e não constitui carimbo de tempo criptográfico independente.";}catch(e){msg+="\nNão foi possível consultar o histórico de commits: "+e.message;}setStatus($("publicStatus"),"ok",msg)}catch(e){setStatus($("publicStatus"),"bad",e.message)}}
+async function fetchGitHubCommit(id){
+  const path="registros/compromisso-"+id+".json";
+  const api=new URL("https://api.github.com/repos/"+REPO_OWNER+"/"+REPO_NAME+"/commits");
+  api.searchParams.set("path",path);
+  api.searchParams.set("per_page","1");
+  const res=await fetchWithTimeout(api.href,{
+    method:"GET",mode:"cors",headers:{Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
+  });
+  if(!res.ok)throw new Error("API do GitHub indisponível (HTTP "+res.status+").");
+  const list=await res.json();
+  if(!Array.isArray(list)||!list.length)throw new Error("Nenhum commit público encontrado para este compromisso.");
+  return list[0];
+}
+async function findPublic(){
+  const id=$("drawId").value.trim();
+  publicRecord=null;publicCommit=null;
+  const rawLink=$("rawSourceLink"),apiLink=$("apiSourceLink");
+  rawLink.hidden=true;apiLink.hidden=true;
+  if(!validId(id)){
+    setStatus($("publicStatus"),"bad","ID inválido. Confira o formato do identificador.");
+    return;
+  }
+  const urls=publicSourceUrls(id);
+  rawLink.href=urls.rawUrl;rawLink.hidden=false;
+  apiLink.href=urls.apiUrl;apiLink.hidden=false;
+  setStatus($("publicStatus"),"warn","Consultando o registro no GitHub...");
+  try{
+    const found=await fetchPublicRecord(id);
+    const r=found.record;
+    if(r.schema!=="sorteio-pro-precommit"||r.schemaVersion!==1||r.protocol!=="SorteioPro-Precommit-v1"||r.id!==id||!Array.isArray(r.participants)||r.participantCount!==r.participants.length||! /^[0-9a-f]{64}$/.test(r.participantHash||"")||! /^[0-9a-f]{64}$/.test(r.seedCommitment||"")||!Number.isFinite(Date.parse(r.preparedAt||""))||!r.draw||!Number.isInteger(r.draw.winners)||!Number.isInteger(r.draw.alternates)){
+      throw new Error("O arquivo encontrado não é um compromisso Sorteio Pro válido ou está incompleto.");
+    }
+    publicRecord=r;
+    let msg="Compromisso público localizado via "+found.source+".\nEndereço consultado: "+found.url;
+    try{
+      publicCommit=await fetchGitHubCommit(id);
+      const date=publicCommit.commit?.committer?.date||publicCommit.commit?.author?.date||"Data não informada";
+      msg+="\nCommit GitHub: "+date+"\nSHA do commit: "+(publicCommit.sha||"não disponível")+"\nO horário é informado pelo GitHub e não constitui carimbo de tempo criptográfico independente.";
+    }catch(e){
+      msg+="\nNão foi possível consultar o histórico de commits: "+e.message;
+    }
+    setStatus($("publicStatus"),"ok",msg);
+  }catch(e){
+    setStatus($("publicStatus"),"bad",e.message+"\nVocê ainda pode abrir os links diretos abaixo para conferir o arquivo manualmente.");
+  }
+}
 $("findPrecommit").addEventListener("click",findPublic);
 $("copyPublicLink").addEventListener("click",async()=>{try{await navigator.clipboard.writeText(location.href);setStatus($("publicStatus"),"ok","Link desta verificação copiado.")}catch(e){setStatus($("publicStatus"),"warn","Copie o endereço exibido na barra do navegador.")}});
 $("drawId").addEventListener("keydown",e=>{if(e.key==="Enter")findPublic()});
 $("auditFile").addEventListener("change",()=>{auditFile=$("auditFile").files?.[0]||null;$("verify").disabled=!auditFile;setStatus($("auditStatus"),"",auditFile?"Arquivo selecionado: "+auditFile.name:"Nenhum arquivo selecionado.")});
 $("verify").addEventListener("click",async()=>{if(!auditFile)return;$("verify").disabled=true;const out=$("details");out.replaceChildren();setStatus($("auditStatus"),"warn","Verificando hashes, compromisso e reprodução do sorteio...");try{const r=JSON.parse(await auditFile.text());const hex64=/^[0-9a-f]{64}$/;if(r.schema!=="sorteio-pro-audit"||r.schemaVersion!==1||r.protocol!=="SorteioPro-Audit-v1")throw new Error("Formato de auditoria não reconhecido.");if(!validId(r.id)||!Array.isArray(r.participants)||!r.participants.length||!Array.isArray(r.results))throw new Error("ID, participantes ou resultados inválidos.");if(r.participantCount!==r.participants.length)throw new Error("A quantidade de participantes não confere.");if(r.participantHashAlgorithm!=="SHA-256"||!hex64.test(r.participantHash||""))throw new Error("Hash da lista inválido.");if(!/^[0-9a-f]{64}$/.test(r.seed||""))throw new Error("Semente inválida.");if(r.seedCommitmentAlgorithm!=="SHA-256 da string hexadecimal da semente"||!hex64.test(r.seedCommitment||""))throw new Error("Compromisso da semente inválido.");if(!r.draw||!Number.isInteger(r.draw.winners)||!Number.isInteger(r.draw.alternates)||r.draw.winners<1||r.draw.alternates<0||r.draw.winners+r.draw.alternates>r.participants.length)throw new Error("Configuração de ganhadores/suplentes inválida.");if(!Number.isInteger(r.draw.drawCounter)||r.draw.drawCounter<0||r.results.length!==r.draw.winners+r.draw.alternates)throw new Error("Contagem ou contador do sorteio inválido.");const participantHash=await sha256Hex(JSON.stringify(r.participants));if(participantHash!==r.participantHash)throw new Error("O SHA-256 da lista não confere.");const commitment=await sha256Hex(r.seed);if(commitment!==r.seedCommitment)throw new Error("A semente revelada não corresponde ao compromisso.");const replay=await deterministicShuffle(r.participants,r.seed);if(replay.drawCounter!==r.draw.drawCounter)throw new Error("O contador do algoritmo não confere.");const expected=replay.shuffled.slice(0,r.draw.winners+r.draw.alternates);if(expected.some((name,i)=>name!==r.results[i]?.name))throw new Error("O resultado não corresponde à reprodução determinística.");if(r.results.some((x,i)=>x.position!==i+1||x.type!==(i<r.draw.winners?"Ganhador":"Suplente")))throw new Error("Posição ou classificação do resultado inválida.");
-let publicMatch="Não foi consultado.";let timestamp="Não comprovado.";if(publicRecord){const p=publicRecord;const same=p.id===r.id&&p.participantHash===r.participantHash&&p.seedCommitment===r.seedCommitment&&p.preparedAt===r.precommit?.preparedAt&&p.participantCount===r.participantCount&&JSON.stringify(p.participants)===JSON.stringify(r.participants)&&p.draw?.winners===r.draw.winners&&p.draw?.alternates===r.draw.alternates&&p.title===(r.title||"")&&p.prize===(r.prize||"");if(!same)throw new Error("O compromisso público não corresponde ao arquivo final de auditoria.");publicMatch="Compromisso público confere com a auditoria.";if(publicCommit){const commitDate=publicCommit.commit?.committer?.date||publicCommit.commit?.author?.date;const t=Date.parse(commitDate||"");const drawTime=Date.parse(r.createdAt||"");if(Number.isFinite(t)&&Number.isFinite(drawTime)){const preparedTime=Date.parse(p.preparedAt||"");timestamp=(Number.isFinite(preparedTime)&&preparedTime<=t&&t<drawTime)?"GitHub informa commit posterior à preparação e anterior ao sorteio.":"ATENÇÃO: a sequência temporal preparação → commit → sorteio não foi confirmada.";}else timestamp="A API não retornou datas comparáveis.";}}
-setStatus($("auditStatus"),"ok","VERIFICAÇÃO CRIPTOGRÁFICA APROVADA: lista íntegra, semente confirmada e resultado reproduzido.");addLine(out,"ID",r.id,"mono");addLine(out,"Campanha",r.title||"Não informada");addLine(out,"Prêmio",r.prize||"Não informado");addLine(out,"Ganhador(es)",r.results.filter(x=>x.type==="Ganhador").map(x=>x.name).join(", "));addLine(out,"Suplente(s)",r.results.filter(x=>x.type==="Suplente").map(x=>x.name).join(", ")||"Nenhum");addLine(out,"Hash da lista","Confere","ok");addLine(out,"Compromisso da semente","Confere","ok");addLine(out,"Reprodução determinística","Confere","ok");addLine(out,"Registro público",publicMatch,publicRecord?"ok":"warn");addLine(out,"Data do commit",timestamp,publicCommit&&timestamp.startsWith("O commit indicado")&&!timestamp.startsWith("O commit indicado pelo GitHub não")?"ok":"warn");}catch(e){setStatus($("auditStatus"),"bad","VERIFICAÇÃO REPROVADA: "+e.message);const p=document.createElement("p");p.className="bad";p.textContent=e.message;out.append(p)}finally{$("verify").disabled=false}});
+let publicMatch="Não foi consultado.";let timestamp="Não comprovado.";let timestampConfirmed=false;if(publicRecord){const p=publicRecord;const same=p.id===r.id&&p.participantHash===r.participantHash&&p.seedCommitment===r.seedCommitment&&p.preparedAt===r.precommit?.preparedAt&&p.participantCount===r.participantCount&&JSON.stringify(p.participants)===JSON.stringify(r.participants)&&p.draw?.winners===r.draw.winners&&p.draw?.alternates===r.draw.alternates&&p.title===(r.title||"")&&p.prize===(r.prize||"");if(!same)throw new Error("O compromisso público não corresponde ao arquivo final de auditoria.");publicMatch="Compromisso público confere com a auditoria.";if(publicCommit){const commitDate=publicCommit.commit?.committer?.date||publicCommit.commit?.author?.date;const t=Date.parse(commitDate||"");const drawTime=Date.parse(r.createdAt||"");if(Number.isFinite(t)&&Number.isFinite(drawTime)){const preparedTime=Date.parse(p.preparedAt||"");timestampConfirmed=Number.isFinite(preparedTime)&&preparedTime<=t&&t<drawTime;timestamp=timestampConfirmed?"GitHub informa commit posterior à preparação e anterior ao sorteio.":"ATENÇÃO: a sequência temporal preparação → commit → sorteio não foi confirmada.";}else timestamp="A API não retornou datas comparáveis.";}}
+setStatus($("auditStatus"),"ok","VERIFICAÇÃO CRIPTOGRÁFICA APROVADA: lista íntegra, semente confirmada e resultado reproduzido.");addLine(out,"ID",r.id,"mono");addLine(out,"Campanha",r.title||"Não informada");addLine(out,"Prêmio",r.prize||"Não informado");addLine(out,"Ganhador(es)",r.results.filter(x=>x.type==="Ganhador").map(x=>x.name).join(", "));addLine(out,"Suplente(s)",r.results.filter(x=>x.type==="Suplente").map(x=>x.name).join(", ")||"Nenhum");addLine(out,"Hash da lista","Confere","ok");addLine(out,"Compromisso da semente","Confere","ok");addLine(out,"Reprodução determinística","Confere","ok");addLine(out,"Registro público",publicMatch,publicRecord?"ok":"warn");addLine(out,"Data do commit",timestamp,timestampConfirmed?"ok":"warn");}catch(e){setStatus($("auditStatus"),"bad","VERIFICAÇÃO REPROVADA: "+e.message);const p=document.createElement("p");p.className="bad";p.textContent=e.message;out.append(p)}finally{$("verify").disabled=false}});
 const params=new URLSearchParams(location.search);if(params.get("id")){$("drawId").value=params.get("id");findPublic()}
 </script></body></html>
